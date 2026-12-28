@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: devsu-app
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: devsu-app
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - migrate-job.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+  - hpa.yaml
+  - pdb.yaml
+  - network-policy.yaml
+configMapGenerator:
+  - name: app-config
+    literals:
+      - ALLOWED_HOSTS=localhost,devsu.local,devsu-python
+images:
+  - name: devsu-python-app
+    newTag: local

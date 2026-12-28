@@ -1,0 +1,10 @@
+.git
+.github
+.env
+.venv
+venv
+docs
+k8s
+terraform
+*.sqlite3
+__pycache__

@@ -1,13 +1,13 @@
+# Sets the number of replicas, so the Deployment does not declare one. It needs metrics-server.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: devsu-python-hpa
-  namespace: devsu-app
+  name: devsu-python
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: devsu-python-deployment
+    name: devsu-python
   minReplicas: 2
   maxReplicas: 5
   metrics:
@@ -16,4 +16,4 @@ spec:
         name: cpu
         target:
           type: Utilization
-          averageUtilization: 50
+          averageUtilization: 70

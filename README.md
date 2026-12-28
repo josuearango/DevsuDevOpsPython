@@ -1,377 +1,99 @@
-# DevOps Technical Challenge — Python Application
+# Django API on Kubernetes: a DevOps challenge, finished
 
-This repository contains the implementation of the DevOps technical challenge for a Python (Django) application that exposes a simple API for creating and retrieving users. The solution includes containerization, CI/CD pipeline, Kubernetes deployment, and Infrastructure as Code using Terraform, following industry best practices with full automation and documentation.
+[![CI](https://github.com/josuearango/DevsuDevOpsPython/actions/workflows/ci.yml/badge.svg)](https://github.com/josuearango/DevsuDevOpsPython/actions/workflows/ci.yml)
 
----
+**A small Django API taken from source code to a tested Kubernetes deployment, with the infrastructure defined in Terraform.**
 
-## Table of Contents
+The company that set the challenge supplied the API. The container, manifests, pipeline and infrastructure are my work. In December 2025 it ran on a DigitalOcean cluster created with this Terraform code, which I later deleted to avoid the cost. In December 2026 I reviewed it as I would review a colleague's work, and fixed what I found.
 
-- [Overview](#overview)
-- [Application Features](#application-features)
-- [Getting Started](#getting-started)
-- [Dockerization](#1-dockerization)
-- [CI/CD Pipeline](#2-cicd-pipeline-github-actions)
-- [Kubernetes Deployment](#3-kubernetes-deployment)
-- [Infrastructure as Code](#4-infrastructure-as-code-terraform)
-- [System Architecture](#5-system-architecture)
-- [Deliverables Checklist](#6-required-deliverables-checklist)
-- [Screenshots Required](#7-screenshots-required-for-submission)
-- [Notes and Considerations](#8-notes-and-considerations)
-- [License](#license)
+**What it demonstrates:** secure containers, Kubernetes deployments without downtime, secrets kept out of git, infrastructure as code, and a pipeline that deploys to a real cluster and tests the result on every push.
 
----
+## Architecture
 
-## Overview
-
-This repository extends the base Python application with:
-
-- Docker containerization
-- Automated testing and coverage
-- CI/CD pipeline using GitHub Actions
-- Deployment to a Kubernetes cluster
-- Infrastructure provisioning using Terraform (DigitalOcean Kubernetes)
-- ConfigMaps, Secrets, Ingress, Service, and Deployment resources
-- Load balancer exposure for public access
-
----
-
-## Application Features
-
-The application provides the following REST API endpoints:
-
-### Create User
-
-**Endpoint:** `/api/users/`  
-**Method:** `POST`
-
-**Request Body:**
-```json
-{
-    "dni": "dni",
-    "name": "name"
-}
+```mermaid
+flowchart LR
+    U[Client] --> I[Ingress] --> S[Service]
+    S --> P1[API pod]
+    S --> P2[API pod]
+    P1 --> DB[(PostgreSQL<br/>StatefulSet)]
+    P2 --> DB
+    J[Migration job] --> DB
+    H[Autoscaler<br/>2 to 5 pods] -.-> P1
+    H -.-> P2
 ```
 
-**Success Response (200):**
-```json
-{
-    "id": 1,
-    "dni": "dni",
-    "name": "name"
-}
-```
+## What the review changed
 
-**Error Response (400):**
-```json
-{
-    "detail": "error"
-}
-```
+| Before | Now |
+|---|---|
+| Two replicas, each with its own SQLite file, so they returned different data | One PostgreSQL database, and a test that asks every replica |
+| Django's development server, running as root | Gunicorn, a non-root user and a read-only file system |
+| Secret key in a ConfigMap and a `.env` in git | Random secrets created in the cluster, and no default value |
+| Every replica ran the migrations when it started | One migration job per release |
+| Probes called the user list | Separate checks for "alive" and "ready to serve", so a database outage does not restart the pods |
+| Autoscaler with no CPU requests, so it could not work | CPU and memory requests defined |
+| The pipeline listed the pods and finished | The pipeline creates a user, reads it from each replica, restarts them and reads it again |
 
-### Get All Users
+## Pipeline
 
-**Endpoint:** `/api/users/`  
-**Method:** `GET`
+1. **Test:** unit tests with at least 85% coverage, missing-migration check and dependency audit.
+2. **Terraform:** format and validation.
+3. **Deploy:** builds the image, starts a Kubernetes cluster with kind, deploys everything and runs [`scripts/smoke.sh`](scripts/smoke.sh).
 
-**Success Response (200):**
-```json
-[
-    {
-        "id": 1,
-        "dni": "dni",
-        "name": "name"
-    }
-]
-```
+Actions are pinned to a commit, and the workflow only has read access to the repository.
 
-### Get User by ID
+## Run it
 
-**Endpoint:** `/api/users/<id>`  
-**Method:** `GET`
+On your computer:
 
-**Success Response (200):**
-```json
-{
-    "id": 1,
-    "dni": "dni",
-    "name": "name"
-}
-```
-
-**Error Response (404):**
-```json
-{
-    "detail": "Not found."
-}
-```
-
----
-
-## Getting Started
-
-### Prerequisites
-
-- Python 3.11.3
-- Docker (optional, for containerized deployment)
-- kubectl (for Kubernetes deployment)
-- Terraform (for infrastructure provisioning)
-
-### Local Installation (Without Docker)
-
-Clone this repository:
-```bash
-git clone https://bitbucket.org/devsu/demo-devops-python.git
-cd demo-devops-python
-```
-
-Install dependencies:
 ```bash
 pip install -r requirements.txt
+cp .env.example .env              # set DJANGO_SECRET_KEY
+python manage.py migrate
+python manage.py runserver        # http://localhost:8000/api/users/
+python manage.py test
 ```
 
-Migrate database:
+On Kubernetes, with Docker, [kind](https://kind.sigs.k8s.io) and kubectl:
+
 ```bash
-py manage.py makemigrations
-py manage.py migrate
+kind create cluster --name devsu
+docker build -t devsu-python-app:local .
+kind load docker-image devsu-python-app:local --name devsu
+bash scripts/create-secret.sh
+kubectl apply -k k8s
+kubectl -n devsu-app rollout status deployment/devsu-python
+bash scripts/smoke.sh
 ```
 
-### Database
+On DigitalOcean (this costs money):
 
-The database is generated as a file in the main path when the project is first run, and its name is `db.sqlite3`.
-
-Consider giving access permissions to the file for proper functioning.
-
-### Run Locally
-
-To run tests:
 ```bash
-py manage.py test
+export TF_VAR_do_token=<your token>
+cd terraform && terraform init && terraform apply
 ```
 
-To run the development server:
-```bash
-py manage.py runserver
-```
+## Evidence from the cloud deployment
 
-Open http://localhost:8000/api/ with your browser to see the result.
+Cluster created with Terraform:
 
-### Code Coverage
-```bash
-coverage run manage.py test
-coverage xml
-```
+![Terraform finishing the creation of the cluster](docs/images/terraform-apply.png)
 
----
+Worker node and system pods:
 
-## 1. Dockerization
+![kubectl listing the node and pods](docs/images/cluster-nodes.png)
 
-The project includes an optimized Dockerfile with:
+The API answering on its public address:
 
-- Python 3.11-slim as the base image
-- Non-root execution
-- Requirements installation
-- Environment variable support
-- Port 8000 exposed
-- Healthcheck support
-- Gunicorn/Django readiness for production environments
+![API response in the browser](docs/images/public-endpoint.png)
 
-**Location:** `Dockerfile`
+## Limits
 
-### Build and Run with Docker
-```bash
-docker build -t devsu-app .
-docker run -p 8000:8000 devsu-app
-```
-
----
-
-## 2. CI/CD Pipeline (GitHub Actions)
-
-A complete CI/CD workflow is included that performs:
-
-- Code checkout
-- Python dependency installation
-- Unit tests
-- Test coverage generation
-- Docker image build
-- Docker image push to Docker Hub
-- Automated Kubernetes deployment inside a KinD cluster (running inside the CI runner)
-
-**Location:** `.github/workflows/ci.yml`
-
-**To view pipeline results:** Navigate to the **Actions** tab in the GitHub repository.
-
----
-
-## 3. Kubernetes Deployment
-
-The application is deployed using the following Kubernetes objects:
-
-- Namespace
-- ConfigMap
-- Secret
-- Deployment (with two replicas)
-- Service (LoadBalancer)
-- Ingress
-- Liveness and Readiness probes
-
-Kubernetes manifests are located in the `k8s/` directory.
-
-### Deploy Manually
-```bash
-kubectl apply -f k8s/namespace.yaml
-kubectl apply -f k8s/configmap.yaml
-kubectl apply -f k8s/secret.yaml
-kubectl apply -f k8s/deployment.yaml
-kubectl apply -f k8s/service.yaml
-kubectl apply -f k8s/ingress.yaml
-```
-
-### Verify Deployment
-```bash
-kubectl get pods -n devsu-app
-kubectl get svc -n devsu-app
-kubectl get ingress -n devsu-app
-```
-
-If running on a cloud provider, the LoadBalancer service will return an external IP to access the application publicly.
-
-**Example endpoint:** `http://<public-ip>/api/users/`
-
----
-
-## 4. Infrastructure as Code (Terraform)
-
-The repository includes Terraform scripts to provision a Kubernetes cluster on DigitalOcean.
-
-### Included Resources
-
-- Kubernetes Cluster
-- Worker Node Pool
-- Kubeconfig output
-
-Terraform files are located under `terraform/`:
-```
-terraform/
-├── main.tf
-├── provider.tf
-├── variables.tf
-└── outputs.tf
-```
-
-### Usage
-
-**Create a `terraform.tfvars` file** (not included in the repository):
-```hcl
-do_token     = "YOUR_DIGITALOCEAN_TOKEN"
-cluster_name = "devsu-cluster"
-region       = "nyc1"
-node_size    = "s-1vcpu-2gb"
-```
-
-**Initialize Terraform:**
-```bash
-cd terraform/
-terraform init
-```
-
-**Preview changes:**
-```bash
-terraform plan
-```
-
-**Provision infrastructure:**
-```bash
-terraform apply
-```
-
-**Save kubeconfig:**
-```bash
-terraform output -raw kubeconfig > devsu-cluster-kubeconfig.yaml
-export KUBECONFIG=devsu-cluster-kubeconfig.yaml
-```
-
----
-
-## 5. System Architecture
-
-The system includes:
-
-- CI/CD pipeline (GitHub Actions)
-- Dockerized Django application
-- Artifact push to Docker Hub
-- Kubernetes cluster (DigitalOcean)
-- Automated deployment
-- Public service exposure via LoadBalancer
-
-A diagram can be provided on request.
-
----
-
-## 6. Required Deliverables (Checklist)
-
-| Requirement | Status |
-|------------|--------|
-| Public GitHub repository | ✅ Completed |
-| Dockerized application | ✅ Completed |
-| Unit tests | ✅ Completed |
-| Code coverage | ✅ Completed |
-| Static code analysis | ⚠️ Optional (can be added) |
-| CI Pipeline | ✅ Completed |
-| Docker build & push | ✅ Completed |
-| Kubernetes deployment | ✅ Completed |
-| At least 2 replicas | ✅ Completed |
-| ConfigMaps and Secrets | ✅ Completed |
-| Ingress | ✅ Completed |
-| Public endpoint (LoadBalancer) | ✅ Completed |
-| Terraform IaC | ✅ Completed |
-| terraform apply output | ✅ Available |
-| README documentation | ✅ Completed |
-| Screenshots | ⏳ Pending (candidate must attach them) |
-
----
-
-## 7. Screenshots Required for Submission
-
-Include the following in the ZIP file or repository documentation:
-
-- [ ] GitHub Actions pipeline run (all steps green)
-- [ ] Docker Hub repository showing the pushed image
-- [ ] Terraform apply output (cluster created)
-- [ ] `kubectl get nodes` showing cloud worker nodes
-- [ ] `kubectl get pods -n devsu-app` showing running replicas
-- [ ] Public URL returning `/api/users/`
-
-![](Images\GITHUBACTIONS.png)
-
-![](Images\devsudo.png)
-
-![](Images\TERRAFORMAPPLY.png)
-
-![](Images\CLUSTERCONECTION.png)
-
-![](Images\loadbalancerDO.png)
-
-![public](Images\WORKINGINPUBLIC.png)
-
----
-
-## 8. Notes and Considerations
-
-- Secrets are never pushed to the repository
-- Terraform state is excluded via `.gitignore`
-- CI pipeline includes KinD to simulate deployment
-- The project follows production-level DevOps practices
-
-
-
----
+- PostgreSQL runs as a single pod with no backups. In production I would use a managed database.
+- The API has no authentication, because it was outside the challenge.
+- The Ingress needs the NGINX controller and has no TLS certificate.
+- Terraform state is local. A team needs a shared, encrypted backend.
 
 ## License
 
-Copyright © 2023 Devsu. All rights reserved.
-
-This project is part of a technical challenge and is provided as-is for evaluation purposes.
-
----
-
+The original API is © 2023 Devsu, all rights reserved, and is shared here only as part of the challenge.

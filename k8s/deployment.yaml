@@ -1,10 +1,12 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: devsu-python-deployment
-  namespace: devsu-app
+  name: devsu-python
 spec:
-  replicas: 2
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app: devsu-python
@@ -12,35 +14,59 @@ spec:
     metadata:
       labels:
         app: devsu-python
+        database-client: "true"
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: devsu-python
       containers:
-        - name: devsu-python-container
-          image: arango155/devsu-python-app:latest
+        - name: api
+          image: devsu-python-app
           ports:
-            - containerPort: 8000
-          env:
-            - name: DJANGO_SECRET_KEY
-              valueFrom:
-                configMapKeyRef:
-                  name: app-config
-                  key: DJANGO_SECRET_KEY
-
-            - name: DATABASE_NAME
-              valueFrom:
-                configMapKeyRef:
-                  name: app-config
-                  key: DATABASE_NAME
-
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: app-config
+            - secretRef:
+                name: app-secret
           readinessProbe:
             httpGet:
-              path: /api/users/
-              port: 8000
-            initialDelaySeconds: 5
+              path: /readyz
+              port: http
+              httpHeaders: [{ name: Host, value: localhost }]
             periodSeconds: 5
-
           livenessProbe:
             httpGet:
-              path: /api/users/
-              port: 8000
+              path: /healthz
+              port: http
+              httpHeaders: [{ name: Host, value: localhost }]
             initialDelaySeconds: 10
             periodSeconds: 10
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

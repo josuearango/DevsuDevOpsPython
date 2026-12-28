@@ -1,11 +1,18 @@
-*.log
-*.pot
-*.pyc
 __pycache__/
+*.py[cod]
+.coverage
+coverage.xml
+.venv/
+venv/
+.idea/
+.vscode/
+*.sqlite3
 
-db.sqlite3
-
-
-terraform/terraform.tfvars
+# Secrets and state never go to git
+.env
+.env.*
+!.env.example
+*kubeconfig*
+*.tfvars
+*.tfstate*
 terraform/.terraform/
-terraform/.terraform.lock.hcl
